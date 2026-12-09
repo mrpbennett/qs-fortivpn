@@ -17,6 +17,9 @@ FortiClient-compatible VPN client.
 - Trust-on-first-use certificate pinning, with an explicit confirmation
   dialog showing the SHA-256 fingerprint — never auto-trusted
 - FortiToken push approval is supported too: just leave the code field blank
+- Optional **1Password password source**: the password is fetched at connect
+  time via `op read` (the 1Password app asks you to authenticate) and kept
+  only in a RAM-only runtime config — never written to disk
 - Multi-gateway auto-failover: specify multiple comma-separated gateways
   (up to 5); the helper probes TCP reachability and connects to the first
   responding host. **All gateways in a failover group must present the same
@@ -31,6 +34,10 @@ FortiClient-compatible VPN client.
 - `openfortivpn` on `PATH` — `sudo pacman -S openfortivpn` (Arch `extra`)
 - A polkit authentication agent running (Omarchy ships one) — changing
   saved connection settings triggers the standard graphical auth prompt
+- Optional, for the 1Password password source: `1password-cli` (`op`) on
+  `PATH` and the 1Password desktop app with *Settings → Developer →
+  Integrate with 1Password CLI* and *Settings → Security → Unlock using
+  system authentication* both enabled
 
 ## How credentials are stored
 
@@ -46,6 +53,13 @@ spelling out:
    `root:root`, mode `600` — over the helper's stdin, so it never shows up in
    `ps`. After handoff, the widget persists only a boolean ("a password is
    saved"), never the value.
+
+  When the optional **1Password password source** is configured (see
+  below), this file holds no password at all: the controller fetches it
+  at connect time, as the desktop user, and keeps it only in a RAM-only
+  runtime config under `/run/omarchy-fortivpn/` (tmpfs, `root:root`,
+  mode `600`, removed when you disconnect). The widget shows which source
+  is active, taken from the controller's non-secret `status` report.
 - **The FortiToken code (OTP)** is never written to disk anywhere. It's a
   30–60s TOTP, so persisting it would be pointless — you type it fresh each
   time you connect (or leave it blank for a push-approval token), and it's
@@ -54,7 +68,9 @@ spelling out:
   (`ps`/`/proc`), same as every other openfortivpn wrapper script in the
   wild — there's no other way to hand it a fresh one-time code
   non-interactively. On a shared multi-user box that's worth knowing; on a
-  personal desktop it's a non-issue.
+  personal desktop it's a non-issue. (With the 1Password source active,
+  the OTP goes into the same RAM-only runtime config instead, so it stays
+  out of the process list too.)
 - **The gateway certificate fingerprint**, once trusted, is stored in both
   `shell.json` (so the widget can tell "still the same cert" from "cert
   changed" without needing root to read the config file) and in the config
@@ -68,6 +84,60 @@ Every write to the root-owned config file patches exactly one field (host+
 port+username together, or password alone, or trusted-cert alone) via a
 root-owned helper that reads the value from stdin and rewrites the file
 atomically, so an edit to one field can never clobber another.
+
+## 1Password password source (optional)
+
+By default the password is saved in the root-owned gateway config, as
+described above. As an alternative, the controller can fetch it from
+**1Password** at connect time — the password then never exists on disk:
+
+- The controller runs `op read --account <OP_ACCOUNT> "<OP_REF>"` **as the
+  desktop user**, so the 1Password app's system-auth prompt appears (when
+  the app is locked or its CLI session expired; with an unlocked app and a
+  fresh session the fetch is silent).
+- The fetched password — and the OTP, when you enter one — go into a
+  RAM-only runtime config under `/run/omarchy-fortivpn/` (tmpfs,
+  `root:root`, mode `600`), which `openfortivpn` reads and which is
+  removed when you disconnect. Nothing is persisted and nothing appears
+  in `ps`.
+- A configured 1Password source takes precedence over a saved password;
+  the saved copy, if any, is simply ignored while it is configured.
+- The source is pinned by `/etc/openfortivpn/1password.conf` (root-owned,
+  mode `600`, non-secret pointers only):
+
+  | Variable | Meaning | Example |
+  |---|---|---|
+  | `OP_ACCOUNT` | 1Password account to use — required to disambiguate when the desktop app holds several accounts | `you.1password.com` |
+  | `OP_REF` | Secret reference for the password field | `op://Personal/Fortigate VPN/password` |
+  | `OP_USER` | Desktop user the fetch runs as (written by the installer) | `you` |
+  | `OP_BIN` | Optional `op` binary override | `/usr/bin/op` |
+
+  Find the reference in the 1Password app (⋮ next to the field → *Copy
+  Secret Reference*) or with
+  `op item get "<item>" --vault "<vault>" --format json --fields <field> | jq -r .reference`.
+  A vault can live in any account the desktop app holds — check with
+  `op vault list --account <account>`; the reference must name the account
+  that holds the vault.
+- With multi-gateway failover, one reference covers the whole group (all
+  gateways share one credential).
+
+**Configuring it** — run the installer with the two values in the
+environment, or let it ask once when interactive:
+
+```sh
+OP_ACCOUNT=you.1password.com \
+OP_REF='op://Personal/Fortigate VPN/password' \
+./scripts/install-passwordless-helper.sh
+```
+
+The panel's **Set up / Update FortiVPN** button runs the installer too,
+but without a terminal it never prompts — configure the source from a
+terminal instead. An existing `/etc/openfortivpn/1password.conf` is always
+kept on re-runs, so updating the plugin never switches sources
+underneath you; to go back to the saved-password mode, remove that file.
+Over SSH the auth prompt still appears on the desktop session, so approve
+it there (or connect with an already-unlocked app and a fresh CLI
+session).
 
 ## Why systemd instead of a raw process
 
@@ -119,10 +189,10 @@ or broad polkit permission to manage system units.
 
 ## Command line
 
-The widget UI is the source of truth for the saved gateway, password, and
-certificate trust. Once those are configured, the installed
-`omarchy-fortivpn` command can manage only the VPN lifecycle, including from
-an SSH session:
+The widget UI is the source of truth for the saved gateway and certificate
+trust, and the controller for the password source (saved or 1Password).
+Once those are configured, the installed `omarchy-fortivpn` command can
+manage only the VPN lifecycle, including from an SSH session:
 
 ```sh
 omarchy-fortivpn start          # prompts for a FortiToken code; blank uses push approval
@@ -153,7 +223,9 @@ changes under the symlinked plugin directory load only after
 ## First connection
 
 1. Open the panel, fill in **Gateway host** (single host or comma-separated list for failover), **port** (default 443), **Username**, and optional **Realm**, and click the save icon next to them.
-2. Enter a **Password** and click its save icon.
+2. Enter a **Password** and click its save icon — or skip this step when a
+   1Password source is configured: connecting then fetches the password,
+   and the 1Password app asks you to authenticate if it needs to.
 3. Enter your FortiToken code (or leave it blank for push approval) and
    flip the switch / click Connect.
 4. If the gateway's certificate hasn't been seen before, you'll get a
@@ -166,6 +238,6 @@ changes under the symlinked plugin directory load only after
 ```sh
 omarchy plugin disable mrpbennett.fortivpn   # or remove it from shell.json's plugins list
 rm ~/.config/omarchy/plugins/mrpbennett.fortivpn   # the symlink
-pkexec rm -f /etc/openfortivpn/omarchy.conf
-pkexec rm -f /usr/local/libexec/omarchy-fortivpn-helper /etc/sudoers.d/omarchy-fortivpn
+pkexec rm -f /etc/openfortivpn/omarchy.conf /etc/openfortivpn/1password.conf
+pkexec rm -f /usr/local/libexec/omarchy-fortivpn-helper /usr/local/bin/omarchy-fortivpn /etc/sudoers.d/omarchy-fortivpn
 ```
