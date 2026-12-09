@@ -27,6 +27,10 @@ assert(model.parseStatus(ready).code === "ready", "valid controller status must 
 assert(model.parseStatus(ready.replace("interfaceVersion=1", "interfaceVersion=2")) === null, "incompatible interface must be rejected");
 assert(model.parseStatus(ready.replace("configState=ready", "configState=unknown")) === null, "unknown config state must be rejected");
 
+const readyWith1p = ready + "\npasswordSource=1password";
+assert(model.parseStatus(readyWith1p).passwordSource === "1password", "passwordSource must parse when present");
+assert(model.parseStatus(ready).passwordSource === undefined, "passwordSource must stay optional for older controllers");
+
 const authFailureJournal = [
   "Starting Omarchy FortiVPN...",
   "INFO:   Connected to gateway.",

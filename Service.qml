@@ -21,6 +21,9 @@ Item {
   property string controllerMessage: "FortiVPN needs a one-time setup before it can manage the VPN."
   property string controllerVersion: ""
   property string configState: "missing"
+  // "stored" or "1password" — reported by the controller; defaults to
+  // "stored" so an older controller keeps working without this field.
+  property string passwordSource: "stored"
   // disconnected | connecting | connected | disconnecting | failed
   property string state: "disconnected"
   property bool refreshing: false
@@ -39,6 +42,7 @@ Item {
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 5, 2, 60)
 
   readonly property bool configured: configState === "ready"
+  readonly property bool uses1Password: passwordSource === "1password"
   readonly property bool connected: state === "connected"
   readonly property bool lifecycleBusy: statusProcess.running || startProcess.running ||
     stopProcess.running || journalProcess.running || writeProcess.running || resetFailedProcess.running
@@ -225,6 +229,7 @@ Item {
       controllerMessage = "FortiVPN needs a one-time setup before it can manage the VPN."
       controllerVersion = ""
       configState = "missing"
+      passwordSource = "stored"
       state = "disconnected"
       return
     }
@@ -233,6 +238,7 @@ Item {
     controllerMessage = status.message
     controllerVersion = status.controllerVersion
     configState = status.configState
+    passwordSource = status.passwordSource === "1password" ? "1password" : "stored"
     var next = Model.normalizeActiveState(status.unitState)
     var enteredFailed = next === "failed" && state !== "failed"
     state = next

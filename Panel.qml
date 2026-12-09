@@ -366,6 +366,7 @@ Panel {
 
             TextField {
               id: passwordField
+              visible: !service.uses1Password
               width: parent.width
               password: true
               placeholderText: service.hasPassword ? "•••••••• (saved — type to change)" : "Password"
@@ -381,6 +382,7 @@ Panel {
             }
 
             Row {
+              visible: !service.uses1Password
               width: parent.width
               spacing: Style.space(8)
 
@@ -411,6 +413,16 @@ Panel {
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
               }
+            }
+
+            Text {
+              visible: service.uses1Password
+              width: parent.width
+              text: "Password: fetched from 1Password at connect time — approve the 1Password prompt if it appears. Nothing is stored on disk."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
             }
           }
 
