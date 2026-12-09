@@ -13,6 +13,7 @@ UNIT=omarchy-fortivpn
 OP_CONFIG=/etc/openfortivpn/1password.conf
 RUN_DIR=/run/omarchy-fortivpn
 RUN_CONF=$RUN_DIR/omarchy.conf
+LOCK=/run/omarchy-fortivpn.lock
 CONTROLLER_VERSION=1.3.0
 CONTROLLER_INTERFACE_VERSION=1
 
@@ -30,7 +31,17 @@ read_value() {
 # True when the 1Password source file exists and defines a complete source.
 # The file is root-owned (mode 600), so sourcing it is safe.
 onepassword_complete() {
-  [[ -f $OP_CONFIG ]] || return 1
+  [[ -f $OP_CONFIG && ! -L $OP_CONFIG ]] || return 1
+  # The passwordless status action sources this file in root, so trust it
+  # like the gateway config: root-owned, mode 600, inside a root-owned
+  # directory that is not group- or world-writable.
+  local owner mode dir dir_owner dir_mode
+  dir=${OP_CONFIG%/*}
+  read -r owner mode < <(stat -c '%u %a' -- "$OP_CONFIG") || return 1
+  [[ $owner == 0 && $mode == 600 ]] || return 1
+  [[ -d $dir && ! -L $dir ]] || return 1
+  read -r dir_owner dir_mode < <(stat -c '%u %a' -- "$dir") || return 1
+  [[ $dir_owner == 0 && $((8#$dir_mode & 0022)) == 0 ]] || return 1
   OP_ACCOUNT="" OP_REF="" OP_USER="" OP_BIN=""
   # shellcheck source=/dev/null
   source "$OP_CONFIG" 2>/dev/null || return 1
@@ -97,6 +108,9 @@ status() {
   if [[ -z $dependency ]]; then
     code=dependency_missing
     message="openfortivpn is not installed."
+  elif onepassword_complete && [[ -z $(command -v "${OP_BIN:-/usr/bin/op}" || true) ]]; then
+    code=dependency_missing
+    message="1Password CLI not found; install 1password-cli or set OP_BIN."
   elif [[ $config == invalid ]]; then
     code=config_invalid
     message="FortiVPN configuration is unsafe or invalid."
@@ -241,9 +255,27 @@ case "${1:-}" in
     ;;
   start)
     [[ $# -le 2 ]] || fail "Usage: start [otp]"
+    # Serialize against stop: a disconnect must not observe the unit (and
+    # clean up) while a start is still fetching. The lock is held across
+    # the exec, so stop waits until the unit launch has been handed off.
+    exec 9>"$LOCK"
+    flock 9
     validate_config
     systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
     vpn=$(command -v openfortivpn) || fail "openfortivpn is not installed."
+
+    # Resolve the OTP once, for both modes: the explicit argument wins;
+    # otherwise read one line from stdin when it is not a terminal (the
+    # widget and CLI pipe it), so the code never rides in argv while the
+    # 1Password auth prompt waits. The short timeout keeps an idle or
+    # closed stdin from ever hanging the start.
+    otp=""
+    if [[ -n ${2:-} ]]; then
+      otp=${2}
+    elif [[ ! -t 0 ]]; then
+      IFS= read -r -t 1 otp 2>/dev/null || otp=""
+    fi
+    [[ $otp != *$'\n'* ]] || fail "OTP code must not contain newlines."
 
     # Optional 1Password source: fetch the password as the desktop user (the
     # 1Password app's system-auth prompt appears), and keep it — and the OTP,
@@ -252,7 +284,7 @@ case "${1:-}" in
     use_1password=false
     conf_file="$CONF"
     if [[ -e $OP_CONFIG ]] && ! onepassword_complete; then
-      fail "1Password configuration at $OP_CONFIG is incomplete (need OP_ACCOUNT, OP_REF, and OP_USER); fix or remove it."
+      fail "1Password configuration at $OP_CONFIG is incomplete or insecure (need a root-owned mode-600 file with OP_ACCOUNT, OP_REF, and OP_USER); fix or remove it."
     fi
     if onepassword_complete; then
       use_1password=true
@@ -270,12 +302,11 @@ case "${1:-}" in
       install -d -o root -g root -m 700 "$RUN_DIR"
       tmp=$(mktemp "$RUN_CONF.XXXXXX")
       trap 'rm -f "$tmp"' EXIT
-      grep -vE '^password[[:space:]]*=' "$CONF" > "$tmp"
+      # Strip any stored password line — with the same leading-whitespace
+      # tolerance config_state uses — so a saved copy can never ride along.
+      grep -vE '^[[:space:]]*password[[:space:]]*=' "$CONF" > "$tmp"
       printf 'password = %s\n' "$pass" >> "$tmp"
-      if [[ -n ${2:-} ]]; then
-        [[ ${2} != *$'\n'* ]] || fail "OTP code must not contain newlines."
-        printf 'otp = %s\n' "${2}" >> "$tmp"
-      fi
+      [[ -z $otp ]] || printf 'otp = %s\n' "$otp" >> "$tmp"
       chmod 600 "$tmp"
       chown root:root "$tmp"
       mv "$tmp" "$RUN_CONF"
@@ -323,16 +354,23 @@ case "${1:-}" in
       selected_target="$first_h:$first_p"
     fi
 
+    # ExecStopPost removes the RAM-only runtime config whenever the unit
+    # exits — disconnect, failure, or drop — not only on an explicit stop.
     if [[ -n "$selected_target" ]]; then
-      args=(systemd-run --system "--unit=$UNIT" --property=Type=notify --description=Omarchy\ FortiVPN "$vpn" "$selected_target" -c "$conf_file")
+      args=(systemd-run --system "--unit=$UNIT" --property=Type=notify "--property=ExecStopPost=/bin/rm -rf $RUN_DIR" --description=Omarchy\ FortiVPN "$vpn" "$selected_target" -c "$conf_file")
     else
-      args=(systemd-run --system "--unit=$UNIT" --property=Type=notify --description=Omarchy\ FortiVPN "$vpn" -c "$conf_file")
+      args=(systemd-run --system "--unit=$UNIT" --property=Type=notify "--property=ExecStopPost=/bin/rm -rf $RUN_DIR" --description=Omarchy\ FortiVPN "$vpn" -c "$conf_file")
     fi
-    if [[ $use_1password != true && ${2:-} != "" ]]; then args+=("--otp=$2"); fi
+    if [[ $use_1password != true && -n $otp ]]; then args+=("--otp=$otp"); fi
     exec "${args[@]}"
     ;;
   stop)
     [[ $# == 1 ]] || fail "Usage: stop"
+    # Wait for any in-flight start to hand off the unit launch, then tear
+    # down; otherwise a disconnect could report success while a start is
+    # still fetching, and the unit would launch afterwards.
+    exec 9>"$LOCK"
+    flock 9
     if systemctl stop "$UNIT.service" 2>&1; then
       # The runtime config holds the fetched password; drop it once the
       # tunnel is down. Harmless when the 1Password source was never used.

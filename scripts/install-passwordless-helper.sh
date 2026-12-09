@@ -16,15 +16,20 @@ if [[ ${1:-} == --install-root ]]; then
   [[ $user =~ ^[a-z_][a-z0-9_-]*\$?$ ]] || { printf '%s\n' "Invalid user name." >&2; exit 1; }
   # Optional 1Password handoff: the user side collected OP_ACCOUNT and OP_REF
   # (environment or prompt) into a 0600 file, because pkexec sanitizes the
-  # environment. Read it now and remove it immediately — it holds no secret
-  # value, only the account address and the item reference.
+  # environment. It holds no secret value — only the account address and the
+  # item reference. The root side never deletes caller-supplied paths; the
+  # user side cleans up its own temp file after pkexec returns.
   op_account="" op_ref=""
   if [[ $# == 3 ]]; then
     op_handoff=$3
     [[ -f $op_handoff && ! -L $op_handoff ]] || { printf '%s\n' "Missing 1Password handoff file." >&2; exit 1; }
-    IFS= read -r op_account < "$op_handoff" || op_account=""
-    IFS= read -r op_ref < "$op_handoff" || op_ref=""
-    rm -f "$op_handoff"
+    [[ $(stat -c %u -- "$op_handoff") == "$PKEXEC_UID" ]] || { printf '%s\n' "1Password handoff file is not owned by the invoking user." >&2; exit 1; }
+    # Both lines from ONE open descriptor: mapfile reads them sequentially,
+    # where two `read < file` redirects would each re-read the first line.
+    op_lines=()
+    mapfile -t op_lines < "$op_handoff"
+    op_account=${op_lines[0]:-}
+    op_ref=${op_lines[1]:-}
     [[ -n $op_account && -n $op_ref ]] || { printf '%s\n' "1Password handoff is incomplete." >&2; exit 1; }
     [[ $op_account =~ ^[A-Za-z0-9.-]+$ ]] || { printf '%s\n' "Invalid 1Password account." >&2; exit 1; }
     [[ $op_ref == op://?* && $op_ref != *"'"* ]] || { printf '%s\n' "Invalid secret reference; expected op://Vault/Item/field." >&2; exit 1; }
@@ -49,13 +54,14 @@ if [[ ${1:-} == --install-root ]]; then
   had_cli=false
   had_sudoers=false
   committed=false
+  op_tmp=""
   rollback() {
     if [[ $committed != true ]]; then
       if [[ $had_helper == true ]]; then mv -f "$helper_backup" "$HELPER" || true; else rm -f "$HELPER"; fi
       if [[ $had_cli == true ]]; then mv -f "$cli_backup" "$CLI" || true; else rm -f "$CLI"; fi
       if [[ $had_sudoers == true ]]; then mv -f "$sudoers_backup" "$SUDOERS" || true; else rm -f "$SUDOERS"; fi
     fi
-    rm -f "$helper_tmp" "$cli_tmp" "$sudoers_tmp" "$helper_backup" "$cli_backup" "$sudoers_backup"
+    rm -f "$helper_tmp" "$cli_tmp" "$sudoers_tmp" "$helper_backup" "$cli_backup" "$sudoers_backup" "$op_tmp"
   }
   trap rollback EXIT
   if [[ -e $HELPER ]]; then helper_backup=$(mktemp "$HELPER.backup.XXXXXX"); cp -a -- "$HELPER" "$helper_backup"; had_helper=true; fi
@@ -83,16 +89,29 @@ if [[ ${1:-} == --install-root ]]; then
       printf '%s\n' "Keeping the existing 1Password source in $OP_CONFIG."
     else
       install -d -o root -g root -m 700 /etc/openfortivpn
-      umask 077
+      # Stage the config in the same directory and rename, so an interrupted
+      # or failed write can never leave a partial 1password.conf behind.
+      op_tmp=$(mktemp "$OP_CONFIG.tmp.XXXXXX")
       {
         printf '%s\n' "# Managed by install-passwordless-helper.sh; read by the FortiVPN controller."
         printf 'OP_ACCOUNT=%s\n' "'$op_account'"
         printf 'OP_REF=%s\n' "'$op_ref'"
         printf 'OP_USER=%s\n' "'$user'"
-      } > "$OP_CONFIG"
-      chown root:root "$OP_CONFIG"
-      chmod 600 "$OP_CONFIG"
+      } > "$op_tmp"
+      chown root:root "$op_tmp"
+      chmod 600 "$op_tmp"
+      mv -f "$op_tmp" "$OP_CONFIG"
+      op_tmp=""
       printf '%s\n' "Configured the 1Password password source in $OP_CONFIG."
+      # Enabling the source fulfils the "never on disk" promise: drop any
+      # saved copy now, while the switch is deliberate. To revert, remove
+      # this file and save a password again in the panel.
+      if [[ -f /etc/openfortivpn/omarchy.conf ]] && grep -qE '^[[:space:]]*password[[:space:]]*=' /etc/openfortivpn/omarchy.conf; then
+        sed -i '/^[[:space:]]*password[[:space:]]*=/d' /etc/openfortivpn/omarchy.conf
+        chown root:root /etc/openfortivpn/omarchy.conf
+        chmod 600 /etc/openfortivpn/omarchy.conf
+        printf '%s\n' "Removed the saved password from /etc/openfortivpn/omarchy.conf; the 1Password source replaces it."
+      fi
     fi
   elif [[ ! -e $OP_CONFIG ]]; then
     printf '%s\n' "Password source: the password saved in /etc/openfortivpn/omarchy.conf. Re-run with OP_ACCOUNT and OP_REF set (or answer the prompt) to switch to 1Password."
