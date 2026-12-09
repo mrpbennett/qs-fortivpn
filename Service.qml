@@ -21,6 +21,9 @@ Item {
   property string controllerMessage: "FortiVPN needs a one-time setup before it can manage the VPN."
   property string controllerVersion: ""
   property string configState: "missing"
+  // "stored" or "1password" — reported by the controller; defaults to
+  // "stored" so an older controller keeps working without this field.
+  property string passwordSource: "stored"
   // disconnected | connecting | connected | disconnecting | failed
   property string state: "disconnected"
   property bool refreshing: false
@@ -39,6 +42,7 @@ Item {
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 5, 2, 60)
 
   readonly property bool configured: configState === "ready"
+  readonly property bool uses1Password: passwordSource === "1password"
   readonly property bool connected: state === "connected"
   readonly property bool lifecycleBusy: statusProcess.running || startProcess.running ||
     stopProcess.running || journalProcess.running || writeProcess.running || resetFailedProcess.running
@@ -58,7 +62,7 @@ Item {
   signal detailsSaved(string host, string port, string username, string realm)
   signal certTrusted(string digest)
 
-  property string _pendingOtp: ""
+  property string _startPayload: ""
   property real _attemptStartedAt: 0
   property string _statusOutput: ""
   property string _startOutput: ""
@@ -118,7 +122,9 @@ Item {
     actionStatus = "Connecting…"
     state = "connecting"
     _attemptStartedAt = Date.now()
-    _pendingOtp = otp
+    // Always exactly one line (empty for push approval): the controller
+    // reads it from stdin and never has to wait on a timeout.
+    _startPayload = Model.sanitizeField(otp) + "\n"
     _resetStdout = ""
     _resetStderr = ""
     resetFailedProcess.command = Model.resetFailedCommand()
@@ -225,6 +231,7 @@ Item {
       controllerMessage = "FortiVPN needs a one-time setup before it can manage the VPN."
       controllerVersion = ""
       configState = "missing"
+      passwordSource = "stored"
       state = "disconnected"
       return
     }
@@ -233,6 +240,7 @@ Item {
     controllerMessage = status.message
     controllerVersion = status.controllerVersion
     configState = status.configState
+    passwordSource = status.passwordSource === "1password" ? "1password" : "stored"
     var next = Model.normalizeActiveState(status.unitState)
     var enteredFailed = next === "failed" && state !== "failed"
     state = next
@@ -246,6 +254,10 @@ Item {
   }
 
   function _handleJournal(text) {
+    // No journal entry means the failure happened before the unit started
+    // (e.g. a denied 1Password fetch) — keep the helper's specific error
+    // instead of replacing it with a generic one.
+    if (String(text || "").trim() === "") return
     var digest = Model.parseCertDigest(text)
     if (digest !== "" && digest !== trustedCertDigest) {
       pendingTrustDigest = digest
@@ -320,7 +332,7 @@ Item {
     command: []
     onExited: function(exitCode) {
       if (exitCode !== 0) {
-        root._pendingOtp = ""
+        root._startPayload = ""
         root.state = "failed"
         root.lastError = Model.sanitizeField(root._resetStderr || root._resetStdout)
           || "Failed to prepare the VPN unit."
@@ -330,8 +342,9 @@ Item {
       }
       root._startOutput = ""
       root._startError = ""
-      startProcess.command = Model.startCommand(root._pendingOtp)
-      root._pendingOtp = ""
+      startProcess._payload = root._startPayload
+      startProcess.command = Model.startCommand()
+      root._startPayload = ""
       startProcess.running = true
     }
     stdout: StdioCollector { id: resetStdout; waitForEnd: true; onStreamFinished: root._resetStdout = text }
@@ -342,6 +355,12 @@ Item {
     id: startProcess
     running: false
     command: []
+    stdinEnabled: true
+    property string _payload: ""
+    onStarted: {
+      write(_payload)
+      _payload = ""
+    }
     stdout: StdioCollector { id: startStdout; waitForEnd: true; onStreamFinished: root._startOutput = text }
     stderr: StdioCollector { id: startStderr; waitForEnd: true; onStreamFinished: root._startError = text }
     onExited: function(exitCode) {

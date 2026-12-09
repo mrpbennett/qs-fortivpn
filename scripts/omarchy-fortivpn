@@ -44,15 +44,18 @@ case "${1:-}" in
     controller_status || exit 1
     [[ $CONTROLLER_CODE == ready ]] || { printf '%s\n' "$CONTROLLER_OUTPUT" >&2; exit 1; }
     if [[ ${2:-} == --push ]]; then
-      exec sudo -n "$HELPER" start
+      # Explicitly no OTP: close stdin so the controller never waits on it.
+      exec sudo -n "$HELPER" start </dev/null
     fi
     [[ -t 0 ]] || { printf '%s\n' "A terminal is required to enter a FortiToken code; use start --push for push approval." >&2; exit 1; }
     IFS= read -r -s -p "FortiToken code (leave blank for push approval): " otp
     printf '\n' >&2
+    # The OTP travels on stdin, never in argv.
     if [[ -n $otp ]]; then
-      exec sudo -n "$HELPER" start "$otp"
+      printf '%s\n' "$otp" | sudo -n "$HELPER" start
+    else
+      exec sudo -n "$HELPER" start </dev/null
     fi
-    exec sudo -n "$HELPER" start
     ;;
   stop)
     [[ $# == 1 ]] || usage

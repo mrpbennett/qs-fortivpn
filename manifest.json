@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "mrpbennett.fortivpn",
   "name": "FortiVPN",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "Paul Bennett",
   "license": "MIT",
   "description": "Connect to a Fortinet SSL-VPN gateway (FortiToken 2FA) from the Omarchy bar.",

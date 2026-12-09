@@ -6,7 +6,7 @@ var CONTROLLER_INTERFACE_VERSION = "1"
 // The controller release this plugin ships in scripts/. An older installed
 // controller still works if the interface matches, but the panel offers an
 // update.
-var CONTROLLER_VERSION = "1.2.0"
+var CONTROLLER_VERSION = "1.3.0"
 
 // Strips anything that could break out of a single "key = value" config
 // line (or a stdin read) so a stray newline in a form field can never
@@ -163,11 +163,11 @@ function resetFailedCommand() {
 // enough for the next is-active poll to see it and pull the journal (that's
 // how the untrusted-cert digest gets surfaced). resetFailedCommand() clears
 // it explicitly before the next connect instead.
-function startCommand(otp) {
-  var args = ["sudo", "-n", HELPER_PATH, "start"]
-  var code = sanitizeField(otp)
-  if (code !== "") args.push(code)
-  return args
+function startCommand() {
+  // The OTP, when present, travels on the process's stdin (Service.qml
+  // pipes it), never in argv — it must not be visible in ps while the
+  // controller waits on the 1Password auth prompt.
+  return ["sudo", "-n", HELPER_PATH, "start"]
 }
 
 // Normalizes `systemctl is-active` output into a small state enum the
