@@ -6,7 +6,7 @@ var CONTROLLER_INTERFACE_VERSION = "1"
 // The controller release this plugin ships in scripts/. An older installed
 // controller still works if the interface matches, but the panel offers an
 // update.
-var CONTROLLER_VERSION = "1.2.0"
+var CONTROLLER_VERSION = "1.3.0"
 
 // Strips anything that could break out of a single "key = value" config
 // line (or a stdin read) so a stray newline in a form field can never

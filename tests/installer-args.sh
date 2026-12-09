@@ -18,6 +18,10 @@ reject -u PKEXEC_UID bash "$installer" --install-root
 reject PKEXEC_UID=0 bash "$installer" --install-root
 reject PKEXEC_UID=abc bash "$installer" --install-root
 reject PKEXEC_UID=1000 bash "$installer" --install-root someone-else
+# The optional 1Password handoff must arrive as the exact --op-config flag
+# form; a bare extra argument must still be refused.
+reject PKEXEC_UID=1000 bash "$installer" --install-root --op-config
+reject PKEXEC_UID=1000 bash "$installer" --install-root /etc/passwd
 
 # A UID with no account must be refused before the install lock or any write.
 # getent is stubbed to find no account so the result doesn't depend on the

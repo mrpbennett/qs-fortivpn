@@ -12,9 +12,10 @@ field() {
 }
 
 [[ $(field interfaceVersion) == 1 ]]
-[[ $(field controllerVersion) == 1.2.0 ]]
+[[ $(field controllerVersion) == 1.3.0 ]]
 [[ $(field code) =~ ^(ready|not_configured|dependency_missing|config_invalid)$ ]]
 [[ $(field configState) =~ ^(missing|incomplete|ready|invalid)$ ]]
+[[ $(field passwordSource) =~ ^(stored|1password)$ ]]
 [[ $(field trustedCertificate) =~ ^(true|false)$ ]]
 [[ $(field unitState) =~ ^(active|activating|deactivating|failed|inactive)$ ]]
 [[ -n $(field message) ]]
