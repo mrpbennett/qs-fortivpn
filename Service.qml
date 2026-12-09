@@ -62,7 +62,7 @@ Item {
   signal detailsSaved(string host, string port, string username, string realm)
   signal certTrusted(string digest)
 
-  property string _pendingOtp: ""
+  property string _startPayload: ""
   property real _attemptStartedAt: 0
   property string _statusOutput: ""
   property string _startOutput: ""
@@ -122,7 +122,9 @@ Item {
     actionStatus = "Connecting…"
     state = "connecting"
     _attemptStartedAt = Date.now()
-    _pendingOtp = otp
+    // Always exactly one line (empty for push approval): the controller
+    // reads it from stdin and never has to wait on a timeout.
+    _startPayload = Model.sanitizeField(otp) + "\n"
     _resetStdout = ""
     _resetStderr = ""
     resetFailedProcess.command = Model.resetFailedCommand()
@@ -252,6 +254,10 @@ Item {
   }
 
   function _handleJournal(text) {
+    // No journal entry means the failure happened before the unit started
+    // (e.g. a denied 1Password fetch) — keep the helper's specific error
+    // instead of replacing it with a generic one.
+    if (String(text || "").trim() === "") return
     var digest = Model.parseCertDigest(text)
     if (digest !== "" && digest !== trustedCertDigest) {
       pendingTrustDigest = digest
@@ -326,7 +332,7 @@ Item {
     command: []
     onExited: function(exitCode) {
       if (exitCode !== 0) {
-        root._pendingOtp = ""
+        root._startPayload = ""
         root.state = "failed"
         root.lastError = Model.sanitizeField(root._resetStderr || root._resetStdout)
           || "Failed to prepare the VPN unit."
@@ -336,8 +342,9 @@ Item {
       }
       root._startOutput = ""
       root._startError = ""
-      startProcess.command = Model.startCommand(root._pendingOtp)
-      root._pendingOtp = ""
+      startProcess._payload = root._startPayload
+      startProcess.command = Model.startCommand()
+      root._startPayload = ""
       startProcess.running = true
     }
     stdout: StdioCollector { id: resetStdout; waitForEnd: true; onStreamFinished: root._resetStdout = text }
@@ -348,6 +355,12 @@ Item {
     id: startProcess
     running: false
     command: []
+    stdinEnabled: true
+    property string _payload: ""
+    onStarted: {
+      write(_payload)
+      _payload = ""
+    }
     stdout: StdioCollector { id: startStdout; waitForEnd: true; onStreamFinished: root._startOutput = text }
     stderr: StdioCollector { id: startStderr; waitForEnd: true; onStreamFinished: root._startError = text }
     onExited: function(exitCode) {

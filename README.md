@@ -69,8 +69,8 @@ spelling out:
   wild — there's no other way to hand it a fresh one-time code
   non-interactively. On a shared multi-user box that's worth knowing; on a
   personal desktop it's a non-issue. (With the 1Password source active,
-  the OTP goes into the same RAM-only runtime config instead, so it stays
-  out of the process list too.)
+  the OTP travels on stdin and lands in the same RAM-only runtime config,
+  so it stays out of the process list entirely.)
 - **The gateway certificate fingerprint**, once trusted, is stored in both
   `shell.json` (so the widget can tell "still the same cert" from "cert
   changed" without needing root to read the config file) and in the config
@@ -97,11 +97,14 @@ described above. As an alternative, the controller can fetch it from
   fresh session the fetch is silent).
 - The fetched password — and the OTP, when you enter one — go into a
   RAM-only runtime config under `/run/omarchy-fortivpn/` (tmpfs,
-  `root:root`, mode `600`), which `openfortivpn` reads and which is
-  removed when you disconnect. Nothing is persisted and nothing appears
-  in `ps`.
-- A configured 1Password source takes precedence over a saved password;
-  the saved copy, if any, is simply ignored while it is configured.
+  `root:root`, mode `600`), which `openfortivpn` reads. The config is
+  removed whenever the unit exits — disconnect, failure, or drop — via
+  `ExecStopPost`, and again on an explicit disconnect. Nothing is
+  persisted and nothing appears in `ps`.
+- A configured 1Password source takes precedence over a saved password.
+  Enabling the source removes any saved copy from the gateway config
+  (a one-time, deliberate migration); to revert, remove
+  `1password.conf` and save a password again in the panel.
 - The source is pinned by `/etc/openfortivpn/1password.conf` (root-owned,
   mode `600`, non-secret pointers only):
 

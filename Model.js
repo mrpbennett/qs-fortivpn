@@ -163,11 +163,11 @@ function resetFailedCommand() {
 // enough for the next is-active poll to see it and pull the journal (that's
 // how the untrusted-cert digest gets surfaced). resetFailedCommand() clears
 // it explicitly before the next connect instead.
-function startCommand(otp) {
-  var args = ["sudo", "-n", HELPER_PATH, "start"]
-  var code = sanitizeField(otp)
-  if (code !== "") args.push(code)
-  return args
+function startCommand() {
+  // The OTP, when present, travels on the process's stdin (Service.qml
+  // pipes it), never in argv — it must not be visible in ps while the
+  // controller waits on the 1Password auth prompt.
+  return ["sudo", "-n", HELPER_PATH, "start"]
 }
 
 // Normalizes `systemctl is-active` output into a small state enum the
