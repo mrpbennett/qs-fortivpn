@@ -32,7 +32,7 @@ CFILE="$CDIR/omarchy.conf"
 
 # ---- patched helper ----
 PATCHED="$WORK/helper.sh"
-sed "s|^CONF=.*|CONF=$CFILE|;s|^CONF_DIR=.*|CONF_DIR=$CDIR|;s|^OP_CONFIG=.*|OP_CONFIG=$WORK/op.conf|;s|^RUN_DIR=.*|RUN_DIR=$WORK/run|;s|^RUN_CONF=.*|RUN_CONF=$WORK/run/omarchy.conf|;s|^PATH=.*|PATH=$BIN:/usr/sbin:/usr/bin:/sbin:/bin|" "$HELPER" > "$PATCHED"
+sed "s|^CONF=.*|CONF=$CFILE|;s|^CONF_DIR=.*|CONF_DIR=$CDIR|;s|^OP_CONFIG=.*|OP_CONFIG=$WORK/op.conf|;s|^RUN_DIR=.*|RUN_DIR=$WORK/run|;s|^RUN_CONF=.*|RUN_CONF=$WORK/run/omarchy.conf|;s|^LOCK=.*|LOCK=$WORK/lock|;s|^PATH=.*|PATH=$BIN:/usr/sbin:/usr/bin:/sbin:/bin|" "$HELPER" > "$PATCHED"
 chmod +x "$PATCHED"
 
 passed=0

@@ -35,7 +35,7 @@ chmod +x "$BIN"/*
 CDIR="$WORK/conf"
 mkdir -p "$CDIR"; chmod 700 "$CDIR"; chown root:root "$CDIR"
 CFILE="$CDIR/omarchy.conf"
-printf 'host = 192.0.2.1\nport = 4443\nusername = testuser\n' > "$CFILE"
+printf 'host = 192.0.2.1\nport = 4443\nusername = testuser\n  password = ***' > "$CFILE"
 chmod 600 "$CFILE"; chown root:root "$CFILE"
 
 # ---- fake 1Password source pointing at the stubs ----
@@ -50,7 +50,7 @@ chmod 600 "$OPFILE"; chown root:root "$OPFILE"
 
 # ---- patched helper: every path points into the sandbox ----
 PATCHED="$WORK/helper.sh"
-sed "s|^CONF=.*|CONF=$CFILE|;s|^CONF_DIR=.*|CONF_DIR=$CDIR|;s|^OP_CONFIG=.*|OP_CONFIG=$OPFILE|;s|^RUN_DIR=.*|RUN_DIR=$WORK/run|;s|^RUN_CONF=.*|RUN_CONF=$WORK/run/omarchy.conf|;s|^PATH=.*|PATH=$BIN:/usr/sbin:/usr/bin:/sbin:/bin|" "$HELPER" > "$PATCHED"
+sed "s|^CONF=.*|CONF=$CFILE|;s|^CONF_DIR=.*|CONF_DIR=$CDIR|;s|^OP_CONFIG=.*|OP_CONFIG=$OPFILE|;s|^RUN_DIR=.*|RUN_DIR=$WORK/run|;s|^RUN_CONF=.*|RUN_CONF=$WORK/run/omarchy.conf|;s|^LOCK=.*|LOCK=$WORK/lock|;s|^PATH=.*|PATH=$BIN:/usr/sbin:/usr/bin:/sbin:/bin|" "$HELPER" > "$PATCHED"
 chmod +x "$PATCHED"
 
 t_pass=0
@@ -80,6 +80,16 @@ if grep -qE '^(host|username) = ' "$WORK/run/omarchy.conf" 2>/dev/null; then
 else
   bad "gateway settings copied into the runtime config"
 fi
+if grep -q 'storedcopy' "$WORK/run/omarchy.conf" 2>/dev/null; then
+  bad "indented stored password must be stripped from the runtime config"
+else
+  ok "indented stored password stripped from the runtime config"
+fi
+if [[ $(grep -c '^password = ' "$WORK/run/omarchy.conf" 2>/dev/null || true) == 1 ]]; then
+  ok "exactly one password line in the runtime config"
+else
+  bad "exactly one password line in the runtime config"
+fi
 if grep -q 'fakepw' <<<"$out"; then
   bad "password must not appear in output or argv"
 else
@@ -93,9 +103,9 @@ fi
 
 out2=$("$PATCHED" start 654321 2>&1) || true
 if grep -q '^otp = 654321$' "$WORK/run/omarchy.conf"; then
-  ok "OTP lands in the runtime config"
+  ok "OTP (argument form) lands in the runtime config"
 else
-  bad "OTP lands in the runtime config"
+  bad "OTP (argument form) lands in the runtime config"
 fi
 if grep -q -- '--otp' <<<"$out2"; then
   bad "OTP must not appear in argv"
@@ -106,6 +116,18 @@ if grep -qF "OPENFORTIVPN_ARGS=192.0.2.1:4443 -c $WORK/run/omarchy.conf" <<<"$ou
   ok "second start reuses the runtime config path"
 else
   bad "second start reuses the runtime config path"
+fi
+
+out3=$(printf '246810\n' | "$PATCHED" start 2>&1) || true
+if grep -q '^otp = 246810$' "$WORK/run/omarchy.conf"; then
+  ok "OTP via stdin lands in the runtime config"
+else
+  bad "OTP via stdin lands in the runtime config"
+fi
+if grep -q -- '--otp' <<<"$out3"; then
+  bad "stdin OTP must not appear in argv"
+else
+  ok "stdin OTP stays out of argv"
 fi
 
 echo ""

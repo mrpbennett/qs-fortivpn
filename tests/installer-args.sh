@@ -23,6 +23,19 @@ reject PKEXEC_UID=1000 bash "$installer" --install-root someone-else
 reject PKEXEC_UID=1000 bash "$installer" --install-root --op-config
 reject PKEXEC_UID=1000 bash "$installer" --install-root /etc/passwd
 
+# Regression guard: the root side reads the handoff with ONE open descriptor
+# (mapfile). Two `read < file` redirects would each re-read the first line,
+# which is exactly the bug this pattern prevents.
+handoff=$(mktemp)
+printf 'acct.example.com\nop://Vault/Item/password\n' > "$handoff"
+op_lines=()
+mapfile -t op_lines < "$handoff"
+[[ ${op_lines[0]:-} == acct.example.com && ${op_lines[1]:-} == op://Vault/Item/password ]] || {
+  printf '%s\n' "handoff read idiom regressed" >&2
+  exit 1
+}
+rm -f "$handoff"
+
 # A UID with no account must be refused before the install lock or any write.
 # getent is stubbed to find no account so the result doesn't depend on the
 # host's NSS database.
