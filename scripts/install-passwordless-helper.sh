@@ -134,7 +134,7 @@ if [[ -n $op_account && -n $op_ref ]]; then
   printf '%s\n%s\n' "$op_account" "$op_ref" > "$op_handoff"
   op_args=(--op-config "$op_handoff")
 fi
-pkexec /usr/bin/bash "$script_dir/install-passwordless-helper.sh" --install-root "${op_args[@]}"
-rc=$?
+rc=0
+pkexec /usr/bin/bash "$script_dir/install-passwordless-helper.sh" --install-root "${op_args[@]}" || rc=$?
 [[ -z $op_handoff ]] || rm -f "$op_handoff"
 exit "$rc"
